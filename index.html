@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>BTC</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 16px calc(24px + env(safe-area-inset-bottom));
+    background: #fff;
+    color: #000;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "PingFang SC", monospace;
+    font-size: clamp(26px, 9.5vw, 44px);
+    line-height: 1.6;
+    text-align: center;
+    -webkit-text-size-adjust: 100%;
+  }
+  pre {
+    margin: 0;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    white-space: pre;
+  }
+</style>
+</head>
+<body>
+<pre id="out"></pre>
+<script>
+  var RATE = 6.67;   // 人民币汇率写死
+  var BTC = 0.00856; // 持仓
+  var COST = 3000;   // 本金
+  var out = document.getElementById("out");
+  var API = "https://api.gateio.ws/api/v4/spot/tickers?currency_pair=BTC_USDT";
+
+  var inFlight = false;
+
+  function load() {
+    if (inFlight) return;
+    inFlight = true;
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 8000);
+    fetch(API + "&t=" + Date.now(), { signal: ctrl.signal, cache: "no-store" })
+      .then(function (res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.json();
+      })
+      .then(function (data) {
+        var usdt = parseFloat(data[0].last);
+        if (!isFinite(usdt) || usdt <= 0) throw new Error("bad price");
+        var total = BTC * usdt * RATE;
+        var pnl = total - COST;
+        out.textContent =
+          "BTC美元=" + usdt.toFixed(2) +
+          "\n总资金=" + total.toFixed(2) +
+          "\n盈亏=" + pnl.toFixed(2);
+      })
+      .catch(function () {
+        setTimeout(load, 1000); // 失败静默重试
+      })
+      .finally(function () {
+        clearTimeout(timer);
+        inFlight = false;
+      });
+  }
+
+  load();
+  setInterval(load, 1000);
+</script>
+</body>
+</html>
