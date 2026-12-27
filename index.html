@@ -33,7 +33,9 @@
 <body>
 <pre id="out"></pre>
 <script>
-  var RATE = 6.67;   // 人民币汇率写死
+  var RATE = null;
+  var RATE_API = "https://registry.npmmirror.com/@fawazahmed0/currency-api/latest/files/v1/currencies/usd.json";
+  var RATE_BACKUP = "https://latest.currency-api.pages.dev/v1/currencies/usd.json";
   var BTC = 0.00856; // 持仓
   var COST = 3000;   // 本金
   var out = document.getElementById("out");
@@ -41,8 +43,35 @@
 
   var inFlight = false;
 
+  async function fetchRate(url) {
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 5000);
+    try {
+      var res = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      var data = await res.json();
+      var rate = data.usd.cny;
+      if (!Number.isFinite(rate) || rate <= 0) throw new Error("bad rate");
+      return rate;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function refreshRate() {
+    try {
+      RATE = await fetchRate(RATE_API).catch(function () {
+        return fetchRate(RATE_BACKUP);
+      });
+      setTimeout(refreshRate, 60 * 60 * 1000);
+    } catch (err) {
+      // 保留上一次有效汇率，首次加载失败时加快重试
+      setTimeout(refreshRate, RATE === null ? 5000 : 60000);
+    }
+  }
+
   function load() {
-    if (inFlight) return;
+    if (inFlight || RATE === null) return;
     inFlight = true;
     var ctrl = new AbortController();
     var timer = setTimeout(function () { ctrl.abort(); }, 8000);
@@ -70,7 +99,7 @@
       });
   }
 
-  load();
+  refreshRate().then(load);
   setInterval(load, 1000);
 </script>
 </body>
