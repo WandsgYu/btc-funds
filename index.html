@@ -31,13 +31,14 @@
 </style>
 </head>
 <body>
-<pre id="out"></pre>
+<pre id="out">正在获取行情…</pre>
 <script>
   var RATE = null;
-  var RATE_API = "https://registry.npmmirror.com/@fawazahmed0/currency-api/latest/files/v1/currencies/usd.json";
-  var RATE_BACKUP = "https://latest.currency-api.pages.dev/v1/currencies/usd.json";
-  var BTC = 0.00856; // 持仓
-  var COST = 3000;   // 本金
+  var rateUpdatedAt = 0;
+  var RATE_API = "https://qt.gtimg.cn/q=whUSDCNY";
+  var RATE_BACKUP = "https://registry.npmmirror.com/@fawazahmed0/currency-api/latest/files/v1/currencies/usd.json";
+  var BTC = 0.00306122; // 持仓
+  var COST_PER_BTC = 52000; // 每枚 BTC 的买入成本（美元）
   var out = document.getElementById("out");
   var API = "https://api.gateio.ws/api/v4/spot/tickers?currency_pair=BTC_USDT";
 
@@ -49,8 +50,15 @@
     try {
       var res = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
       if (!res.ok) throw new Error("HTTP " + res.status);
-      var data = await res.json();
-      var rate = data.usd.cny;
+      var rate;
+      if (url === RATE_API) {
+        // 腾讯财经返回以 ~ 分隔的文本，第三、四字段为货币对和现价。
+        var fields = (await res.text()).split("~");
+        if (fields[2] !== "USDCNY") throw new Error("bad currency pair");
+        rate = Number(fields[3]);
+      } else {
+        rate = (await res.json()).usd.cny;
+      }
       if (!Number.isFinite(rate) || rate <= 0) throw new Error("bad rate");
       return rate;
     } finally {
@@ -60,14 +68,21 @@
 
   async function refreshRate() {
     try {
-      RATE = await fetchRate(RATE_API).catch(function () {
-        return fetchRate(RATE_BACKUP);
-      });
-      setTimeout(refreshRate, 60 * 60 * 1000);
+      RATE = await fetchRate(RATE_API);
+      rateUpdatedAt = Date.now();
     } catch (err) {
-      // 保留上一次有效汇率，首次加载失败时加快重试
-      setTimeout(refreshRate, RATE === null ? 5000 : 60000);
+      // 镜像可能滞后，短暂断线时优先保留近期的报价。
+      if (RATE === null || Date.now() - rateUpdatedAt >= 3600000) {
+        try {
+          RATE = await fetchRate(RATE_BACKUP);
+          rateUpdatedAt = Date.now();
+        } catch (backupError) {
+          RATE = null;
+          out.textContent = "汇率获取失败，重试中…";
+        }
+      }
     }
+    setTimeout(refreshRate, RATE === null ? 5000 : 60000);
   }
 
   function load() {
@@ -83,15 +98,16 @@
       .then(function (data) {
         var usdt = parseFloat(data[0].last);
         if (!isFinite(usdt) || usdt <= 0) throw new Error("bad price");
+        if (RATE === null) return;
         var total = BTC * usdt * RATE;
-        var pnl = total - COST;
+        var pnl = (usdt - COST_PER_BTC) * BTC * RATE;
         out.textContent =
           "BTC美元=" + usdt.toFixed(2) +
           "\n总资金=" + total.toFixed(2) +
           "\n盈亏=" + pnl.toFixed(2);
       })
       .catch(function () {
-        setTimeout(load, 1000); // 失败静默重试
+        out.textContent = "行情获取失败，重试中…";
       })
       .finally(function () {
         clearTimeout(timer);
